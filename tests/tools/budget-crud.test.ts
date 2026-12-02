@@ -85,9 +85,19 @@ describe('budget tool schemas', () => {
     const { setupBudgetTools } = require('../../src/tools/budget-tools.js');
     const byName = Object.fromEntries(setupBudgetTools().map((t: any) => [t.name, t]));
 
-    test('update lets a recurrence edit name only the fields it changes', () => {
-        expect(byName.budget_update.inputSchema.properties.recurrence.required).toBeUndefined();
+    test('update offers no recurrence field, since Toshl ignores it on update', () => {
+        expect(byName.budget_update.inputSchema.properties).not.toHaveProperty('recurrence');
+        expect(byName.budget_update.description).toContain('delete it and create it again');
         expect(byName.budget_create.inputSchema.properties.recurrence.required).toEqual(['frequency', 'start']);
+    });
+
+    test('update refuses a recurrence change before any request', async () => {
+        const result = await handleBudgetUpdateTool({ id: '7', recurrence: { end: '2027-06-30' } });
+
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain('delete it and create it again');
+        expect(mockGet).not.toHaveBeenCalled();
+        expect(mockPut).not.toHaveBeenCalled();
     });
 });
 

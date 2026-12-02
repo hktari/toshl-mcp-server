@@ -1,5 +1,5 @@
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
-import { createBudgetsClient } from '../api/endpoints/budgets.js';
+import { createBudgetsClient, RECURRENCE_NOT_UPDATABLE } from '../api/endpoints/budgets.js';
 import { BudgetInput, BudgetUpdateScope } from '../utils/types.js';
 import logger from '../utils/logger.js';
 
@@ -57,7 +57,7 @@ export function setupBudgetTools() {
         },
         {
             name: 'budget_update',
-            description: 'Update a budget in Toshl Finance. Only the fields given are changed. For a repeating budget, scope picks which periods change: "tail" (default) changes this and future periods, "one" only the period with this id, "all" every period including past ones, overwriting their history. Toshl notes that some changes can discard edits made to individual periods.',
+            description: 'Update a budget in Toshl Finance. Only the fields given are changed. For a repeating budget, scope picks which periods change: "tail" (default) changes this and future periods, "one" only the period with this id, "all" every period including past ones, overwriting their history. Toshl notes that some changes can discard edits made to individual periods. The schedule (recurrence) cannot be changed by an update: to change it, delete it and create it again.',
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -103,8 +103,8 @@ const idList = (description: string) => ({
 
 /**
  * Input schema properties shared by budget_create and budget_update
- * @param forCreate On create a recurrence needs frequency and start; on update only
- *   the recurrence fields given change, so none are required
+ * @param forCreate Create also takes the schedule (recurrence); Toshl does not change
+ *   it on update, so update leaves it out
  * @returns JSON schema properties
  */
 const budgetFieldProperties = (forCreate: boolean) => ({
@@ -124,19 +124,21 @@ const budgetFieldProperties = (forCreate: boolean) => ({
     percent: { type: 'number', description: 'Percent of monthly income. Required when type is "percent".' },
     delta: { type: 'number', description: 'Amount added to (or, if negative, taken from) the monthly budget. Required when type is "delta".' },
     rollover: { type: 'boolean', description: 'Carry whatever is left of the limit over to the next period' },
-    recurrence: {
-        type: 'object',
-        description: forCreate
-            ? 'How the budget repeats'
-            : 'How the budget repeats. Only the recurrence fields given change; the rest are kept.',
-        properties: {
-            frequency: { type: 'string', enum: ['one-time', 'daily', 'weekly', 'monthly', 'yearly'] },
-            interval: { type: 'integer', minimum: 1, maximum: 127, description: 'Repeat every N periods' },
-            start: { type: 'string', description: 'Start date, YYYY-MM-DD' },
-            end: { type: 'string', description: 'End date, YYYY-MM-DD' },
-        },
-        ...(forCreate ? { required: ['frequency', 'start'] } : {}),
-    },
+    ...(forCreate
+        ? {
+            recurrence: {
+                type: 'object',
+                description: 'How the budget repeats',
+                properties: {
+                    frequency: { type: 'string', enum: ['one-time', 'daily', 'weekly', 'monthly', 'yearly'] },
+                    interval: { type: 'integer', minimum: 1, maximum: 127, description: 'Repeat every N periods' },
+                    start: { type: 'string', description: 'Start date, YYYY-MM-DD' },
+                    end: { type: 'string', description: 'End date, YYYY-MM-DD' },
+                },
+                required: ['frequency', 'start'],
+            },
+        }
+        : {}),
     categories: idList('Category IDs included in the budget'),
     exclude_categories: idList('Category IDs excluded from the budget'),
     tags: idList('Tag IDs included in the budget'),
@@ -269,6 +271,9 @@ export async function handleBudgetUpdateTool(args: BudgetToolFields & { id: stri
     const scope = args.scope ?? 'tail';
     if (!UPDATE_SCOPES.includes(scope as BudgetUpdateScope)) {
         return errorResult(`scope must be one of: ${UPDATE_SCOPES.join(', ')}`);
+    }
+    if (args.recurrence !== undefined) {
+        return errorResult(RECURRENCE_NOT_UPDATABLE);
     }
     const changes = toBudgetInput(args);
     if (Object.keys(changes).length === 0) {

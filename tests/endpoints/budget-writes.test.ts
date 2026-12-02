@@ -72,20 +72,14 @@ describe('BudgetsClient writes', () => {
         expect(mockPut.mock.calls[0][2]).toEqual({ update: 'tail' });
     });
 
-    test('merges a recurrence change into the existing recurrence', async () => {
-        mockGet.mockResolvedValue(ok({
-            id: '7',
-            modified: 'm1',
-            recurrence: { frequency: 'monthly', interval: 1, start: '2026-01-31', bymonthday: '28,29,30,31', bysetpos: '-1' },
-        }));
-        mockPut.mockResolvedValue(ok({ id: '7' }));
-
+    // Verified live 2026-12-02: Toshl's PUT ignores recurrence (its PUT schema has no
+    // recurrence property), so an edit to it would report success and change nothing.
+    test('refuses a recurrence change before any request', async () => {
         const client = await createBudgetsClient();
-        await client.updateBudget('7', { recurrence: { end: '2027-06-30' } as any });
 
-        expect((mockPut.mock.calls[0][1] as any).recurrence).toEqual({
-            frequency: 'monthly', interval: 1, start: '2026-01-31', bymonthday: '28,29,30,31', bysetpos: '-1', end: '2027-06-30',
-        });
+        await expect(client.updateBudget('7', { recurrence: { end: '2027-06-30' } })).rejects.toThrow('schedule');
+        expect(mockGet).not.toHaveBeenCalled();
+        expect(mockPut).not.toHaveBeenCalled();
     });
 
     test('does not echo rollover_amount or read-only fields back to Toshl', async () => {

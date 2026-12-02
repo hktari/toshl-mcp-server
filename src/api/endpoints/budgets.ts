@@ -121,6 +121,10 @@ export class BudgetsClient {
     async updateBudget(id: string, changes: BudgetInput, scope: BudgetUpdateScope = 'tail'): Promise<ToshlBudget> {
         logger.debug('Updating budget', { id, scope });
 
+        if (changes.recurrence !== undefined) {
+            throw new McpError(ErrorCode.InvalidParams, RECURRENCE_NOT_UPDATABLE);
+        }
+
         // Fetch first so the PUT carries the full object and the current modified
         // timestamp (Toshl uses it for optimistic concurrency)
         const existing = await this.getBudget(id);
@@ -151,6 +155,14 @@ export class BudgetsClient {
 }
 
 /**
+ * Toshl's PUT /budgets/{id} has no `recurrence` property and ignores one if sent
+ * (verified live 2026-12-02: the end date was dropped and the PUT still succeeded).
+ * Refusing it keeps an update from reporting a change that never happened.
+ */
+export const RECURRENCE_NOT_UPDATABLE =
+    'Toshl does not change a budget\'s schedule (recurrence) on update. To change it, delete it and create it again with the new schedule.';
+
+/**
  * Fields a GET returns that are not echoed back on a PUT. Most are read-only and
  * calculated by Toshl. `rollover_amount` and `rollover_override` are writable, but
  * the schema says a client that sets `rollover_amount` stops rollovers from earlier
@@ -177,9 +189,7 @@ const NOT_ECHOED = [
 /**
  * Builds the PUT body for a budget update from the fetched budget and the changes.
  *
- * `recurrence` is merged field by field, so an edit to one part of it (an end date,
- * say) keeps the rest, including anchors such as `bymonthday` that the tools do not
- * expose. `currency` keeps its rate and fixed flag while the code stays the same; a
+ * `currency` keeps its rate and fixed flag while the code stays the same; a
  * new code replaces it, since the old rate belongs to the old currency.
  *
  * @param existing Budget as fetched from Toshl
@@ -194,9 +204,6 @@ export const mergeBudgetForUpdate = (existing: ToshlBudget, changes: BudgetInput
 
     const merged: Record<string, unknown> = { ...base, ...changes };
 
-    if (changes.recurrence && existing.recurrence) {
-        merged.recurrence = { ...existing.recurrence, ...changes.recurrence };
-    }
     if (changes.type === 'regular') {
         delete merged.percent;
         delete merged.delta;

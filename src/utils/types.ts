@@ -74,7 +74,7 @@ export interface BudgetInput {
     percent?: number;
     delta?: number;
     rollover?: boolean;
-    /** On update only the given recurrence fields change; the rest are kept. */
+    /** Create only: Toshl ignores recurrence on update. */
     recurrence?: {
         frequency?: 'one-time' | 'daily' | 'weekly' | 'monthly' | 'yearly';
         interval?: number;
