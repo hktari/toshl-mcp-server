@@ -39,6 +39,10 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     budget_list: read('List budgets'),
     budget_get: read('Get a budget'),
     budget_history: read('Budget history'),
+    budget_create: create('Create a budget'),
+    // Overwrites fields; with scope "all" it rewrites past periods of a repeating budget too.
+    budget_update: change('Update a budget', true),
+    budget_delete: change('Delete a budget', true),
     category_list: read('List categories'),
     category_get: read('Get a category'),
     category_create: create('Create a category'),
@@ -91,6 +95,9 @@ const RETURNS_UNTRUSTED_TEXT = new Set([
     'tag_get',
     'budget_list',
     'budget_get',
+    'budget_create',
+    'budget_update',
+    'budget_delete',
     'analyze_spending_by_category',
     'analyze_budget_performance',
 ]);

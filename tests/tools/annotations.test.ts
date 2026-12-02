@@ -26,7 +26,7 @@ describe('tool annotations', () => {
 
     test('deletes and bulk changes are marked destructive; reads are read-only', async () => {
         const byName = Object.fromEntries((await listTools()).map((t) => [t.name, t]));
-        for (const name of ['entry_delete', 'entry_manage', 'entry_update', 'category_delete', 'tag_delete', 'entry_split_undo']) {
+        for (const name of ['entry_delete', 'entry_manage', 'entry_update', 'category_delete', 'tag_delete', 'entry_split_undo', 'budget_update', 'budget_delete']) {
             expect(byName[name].annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
         }
         for (const name of ['entry_list', 'account_list', 'category_list', 'analyze_spending_by_category']) {
