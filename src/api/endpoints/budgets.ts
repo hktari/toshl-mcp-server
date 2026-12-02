@@ -1,3 +1,4 @@
+import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { ToshlApiClient } from '../toshl-client.js';
 import { readBackCreated } from '../../utils/created-resource.js';
 import { BudgetInput, BudgetUpdateScope, ToshlBudget } from '../../utils/types.js';
@@ -123,6 +124,11 @@ export class BudgetsClient {
         // Fetch first so the PUT carries the full object and the current modified
         // timestamp (Toshl uses it for optimistic concurrency)
         const existing = await this.getBudget(id);
+        // For a percent or delta budget the stored limit is one Toshl calculated. Kept
+        // on a switch to regular, it would become a fixed limit nobody chose.
+        if (changes.type === 'regular' && existing.type !== 'regular' && changes.limit === undefined) {
+            throw new McpError(ErrorCode.InvalidParams, 'limit is required when changing type to "regular"');
+        }
         const updated = mergeBudgetForUpdate(existing, changes);
 
         const response = await this.client.put<ToshlBudget>(
@@ -190,6 +196,10 @@ export const mergeBudgetForUpdate = (existing: ToshlBudget, changes: BudgetInput
 
     if (changes.recurrence && existing.recurrence) {
         merged.recurrence = { ...existing.recurrence, ...changes.recurrence };
+    }
+    if (changes.type === 'regular') {
+        delete merged.percent;
+        delete merged.delta;
     }
     if (changes.currency && existing.currency?.code === changes.currency.code) {
         merged.currency = { ...existing.currency, ...changes.currency };

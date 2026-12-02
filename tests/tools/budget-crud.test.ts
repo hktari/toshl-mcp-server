@@ -112,7 +112,71 @@ describe('budget_update', () => {
     });
 });
 
+describe('budget_update refusals', () => {
+    test('refuses an update that changes nothing', async () => {
+        const result = await handleBudgetUpdateTool({ id: '7', scope: 'one' });
+
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toBe('No fields to change were given');
+        expect(mockGet).not.toHaveBeenCalled();
+        expect(mockPut).not.toHaveBeenCalled();
+    });
+
+    test('refuses percent type without percent before any request', async () => {
+        const result = await handleBudgetUpdateTool({ id: '7', type: 'percent' });
+
+        expect(result.isError).toBe(true);
+        expect(mockGet).not.toHaveBeenCalled();
+        expect(mockPut).not.toHaveBeenCalled();
+    });
+
+    test.each([0, -5])('refuses percent %p', async (percent) => {
+        const result = await handleBudgetCreateTool({ ...VALID, type: 'percent', percent });
+
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain('percent must be greater than 0');
+        expect(mockPost).not.toHaveBeenCalled();
+    });
+
+    test('refuses a malformed id before any request', async () => {
+        const update = await handleBudgetUpdateTool({ id: '1/../2', limit: 5 });
+        const remove = await handleBudgetDeleteTool({ id: '1/../2' });
+
+        expect(update.isError).toBe(true);
+        expect(remove.isError).toBe(true);
+        expect(update.content[0].text).toContain('Invalid resource id');
+        expect(mockGet).not.toHaveBeenCalled();
+        expect(mockPut).not.toHaveBeenCalled();
+        expect(mockDelete).not.toHaveBeenCalled();
+    });
+});
+
+describe('budget tool descriptions', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { setupBudgetTools } = require('../../src/tools/budget-tools.js');
+    const update = setupBudgetTools().find((t: any) => t.name === 'budget_update');
+
+    test('scope "one" is described as the period with this id, not the current one', () => {
+        expect(update.description).toContain('"one" only the period with this id');
+        expect(update.description).not.toContain('only the current period');
+        expect(update.inputSchema.properties.scope.description).not.toContain('current period');
+    });
+
+    test('the currency field says a repeating budget changes currency only with scope "all"', () => {
+        expect(update.inputSchema.properties.currency.description).toContain('scope "all"');
+    });
+});
+
 describe('budget_delete', () => {
+    test('does not delete when reading the budget first fails', async () => {
+        mockGet.mockRejectedValue(new Error('Request failed with status code 404'));
+
+        const result = await handleBudgetDeleteTool({ id: '7' });
+
+        expect(result.isError).toBe(true);
+        expect(mockDelete).not.toHaveBeenCalled();
+    });
+
     test('delete reports a repeating budget', async () => {
         mockGet.mockResolvedValue(ok({ id: '7', name: 'Food', recurrence: { frequency: 'monthly' } }));
         mockDelete.mockResolvedValue({ status: 204, headers: {} });

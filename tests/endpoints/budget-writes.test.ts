@@ -119,6 +119,28 @@ describe('BudgetsClient writes', () => {
         expect((mockPut.mock.calls[1][1] as any).currency).toEqual({ code: 'USD' });
     });
 
+    test('switching to regular without a limit is refused before the PUT', async () => {
+        mockGet.mockResolvedValue(ok({ id: '7', modified: 'm1', type: 'percent', percent: 10, limit: 420 }));
+
+        const client = await createBudgetsClient();
+
+        await expect(client.updateBudget('7', { type: 'regular' })).rejects.toThrow('limit is required when changing type to "regular"');
+        expect(mockPut).not.toHaveBeenCalled();
+    });
+
+    test('switching to regular drops percent and delta from the body', async () => {
+        mockGet.mockResolvedValue(ok({ id: '7', modified: 'm1', type: 'percent', percent: 10, delta: 5, limit: 420 }));
+        mockPut.mockResolvedValue(ok({ id: '7' }));
+
+        const client = await createBudgetsClient();
+        await client.updateBudget('7', { type: 'regular', limit: 300 });
+
+        const body = mockPut.mock.calls[0][1] as Record<string, unknown>;
+        expect(body).toMatchObject({ type: 'regular', limit: 300 });
+        expect(body).not.toHaveProperty('percent');
+        expect(body).not.toHaveProperty('delta');
+    });
+
     test('deleteBudget deletes by id', async () => {
         mockDelete.mockResolvedValue({ status: 204, headers: {} });
 

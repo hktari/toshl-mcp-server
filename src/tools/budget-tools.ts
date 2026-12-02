@@ -57,7 +57,7 @@ export function setupBudgetTools() {
         },
         {
             name: 'budget_update',
-            description: 'Update a budget in Toshl Finance. Only the fields given are changed. For a repeating budget, scope picks which periods change: "tail" (default) changes this and future periods, "one" only the current period, "all" every period including past ones, overwriting their history. Toshl notes that some changes can discard edits made to individual periods.',
+            description: 'Update a budget in Toshl Finance. Only the fields given are changed. For a repeating budget, scope picks which periods change: "tail" (default) changes this and future periods, "one" only the period with this id, "all" every period including past ones, overwriting their history. Toshl notes that some changes can discard edits made to individual periods.',
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -70,7 +70,7 @@ export function setupBudgetTools() {
                         type: 'string',
                         enum: [...UPDATE_SCOPES],
                         default: 'tail',
-                        description: 'Which periods of a repeating budget to change: "tail" this and future periods, "one" only the current period, "all" every period including past ones.',
+                        description: 'Which periods of a repeating budget to change: "tail" this and future periods, "one" only the period with this id, "all" every period including past ones.',
                     },
                 },
                 required: ['id'],
@@ -110,7 +110,12 @@ const idList = (description: string) => ({
 const budgetFieldProperties = (forCreate: boolean) => ({
     name: { type: 'string', description: 'Budget name' },
     limit: { type: 'number', description: 'Budget limit, in the budget currency. For a percent budget Toshl calculates it from income.' },
-    currency: { type: 'string', description: 'ISO currency code, e.g. EUR' },
+    currency: {
+        type: 'string',
+        description: forCreate
+            ? 'ISO currency code, e.g. EUR'
+            : 'ISO currency code, e.g. EUR. Toshl changes the currency of a repeating budget only with scope "all".',
+    },
     type: {
         type: 'string',
         enum: ['regular', 'percent', 'delta'],
@@ -202,6 +207,9 @@ const typeFieldError = (args: BudgetToolFields): string | undefined => {
     if (args.type === 'delta' && typeof args.delta !== 'number') {
         return 'delta is required when type is "delta"';
     }
+    if (args.percent !== undefined && !(typeof args.percent === 'number' && args.percent > 0)) {
+        return 'percent must be greater than 0';
+    }
     return undefined;
 };
 
@@ -262,6 +270,10 @@ export async function handleBudgetUpdateTool(args: BudgetToolFields & { id: stri
     if (!UPDATE_SCOPES.includes(scope as BudgetUpdateScope)) {
         return errorResult(`scope must be one of: ${UPDATE_SCOPES.join(', ')}`);
     }
+    const changes = toBudgetInput(args);
+    if (Object.keys(changes).length === 0) {
+        return errorResult('No fields to change were given');
+    }
     const invalid = typeFieldError(args);
     if (invalid) {
         return errorResult(invalid);
@@ -269,7 +281,7 @@ export async function handleBudgetUpdateTool(args: BudgetToolFields & { id: stri
 
     try {
         const budgetsClient = await createBudgetsClient();
-        const budget = await budgetsClient.updateBudget(args.id, toBudgetInput(args), scope as BudgetUpdateScope);
+        const budget = await budgetsClient.updateBudget(args.id, changes, scope as BudgetUpdateScope);
         return textResult(JSON.stringify(budget, null, 2));
     } catch (error) {
         logger.error('Error handling budget_update tool', { id: args.id, message: (error as Error).message });
