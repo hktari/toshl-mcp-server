@@ -1,5 +1,6 @@
 import { ToshlApiClient } from '../toshl-client.js';
-import { ToshlBudget } from '../../utils/types.js';
+import { readBackCreated } from '../../utils/created-resource.js';
+import { BudgetInput, BudgetUpdateScope, ToshlBudget } from '../../utils/types.js';
 import { assertResourceId } from '../../utils/resource-id.js';
 import logger from '../../utils/logger.js';
 
@@ -85,6 +86,64 @@ export class BudgetsClient {
 
         const response = await this.client.get<any[]>(`/budgets/${assertResourceId(id)}/history`, params);
         return response.data;
+    }
+
+    /**
+     * Creates a new budget
+     * @param budget Budget fields, in Toshl's field names
+     * @returns The created budget, read back from Toshl
+     */
+    async createBudget(budget: BudgetInput): Promise<ToshlBudget> {
+        logger.debug('Creating budget');
+
+        const response = await this.client.post<ToshlBudget>('/budgets', budget);
+        const id = response.headers['location']?.split('/').pop();
+        if (!id) {
+            logger.debug('Response', { status: response.status });
+            throw new Error('Invalid response. Expected location header to contain budget ID');
+        }
+
+        return await readBackCreated('budget', id, () => this.getBudget(id));
+    }
+
+    /**
+     * Updates an existing budget
+     *
+     * The scope is always sent. Left out, Toshl applies the change to `all` periods,
+     * rewriting past ones, so the default here is `tail`.
+     *
+     * @param id Budget ID
+     * @param changes Fields to change
+     * @param scope Which periods of a repeating budget to change
+     * @returns The updated budget
+     */
+    async updateBudget(id: string, changes: BudgetInput, scope: BudgetUpdateScope = 'tail'): Promise<ToshlBudget> {
+        logger.debug('Updating budget', { id, scope });
+
+        // Fetch first so the PUT carries the full object and the current modified
+        // timestamp (Toshl uses it for optimistic concurrency)
+        const existing = await this.getBudget(id);
+        const updated = {
+            ...existing,
+            ...changes,
+        };
+
+        const response = await this.client.put<ToshlBudget>(
+            `/budgets/${assertResourceId(id)}`,
+            updated,
+            { update: scope },
+        );
+        return response.data;
+    }
+
+    /**
+     * Deletes a budget
+     * @param id Budget ID
+     */
+    async deleteBudget(id: string): Promise<void> {
+        logger.debug('Deleting budget', { id });
+
+        await this.client.delete<void>(`/budgets/${assertResourceId(id)}`);
     }
 }
 

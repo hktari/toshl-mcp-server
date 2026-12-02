@@ -59,6 +59,35 @@ export interface ToshlBudget {
     [key: string]: any; // For additional properties
 }
 
+/**
+ * Which periods of a repeating budget an update reaches: `one` the current period,
+ * `tail` this and future periods, `all` every period including past ones.
+ */
+export type BudgetUpdateScope = 'one' | 'tail' | 'all';
+
+/** Writable budget fields, in Toshl's own field names. */
+export interface BudgetInput {
+    name?: string;
+    limit?: number;
+    currency?: { code: string };
+    type?: 'regular' | 'percent' | 'delta';
+    percent?: number;
+    delta?: number;
+    rollover?: boolean;
+    recurrence?: {
+        frequency: 'one-time' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+        interval?: number;
+        start: string;
+        end?: string;
+    };
+    categories?: string[];
+    '!categories'?: string[];
+    tags?: string[];
+    '!tags'?: string[];
+    accounts?: string[];
+    '!accounts'?: string[];
+}
+
 export interface ToshlCurrency {
     code: string;
     rate: number;
