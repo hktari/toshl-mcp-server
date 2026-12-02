@@ -72,6 +72,53 @@ describe('BudgetsClient writes', () => {
         expect(mockPut.mock.calls[0][2]).toEqual({ update: 'tail' });
     });
 
+    test('merges a recurrence change into the existing recurrence', async () => {
+        mockGet.mockResolvedValue(ok({
+            id: '7',
+            modified: 'm1',
+            recurrence: { frequency: 'monthly', interval: 1, start: '2026-01-31', bymonthday: '28,29,30,31', bysetpos: '-1' },
+        }));
+        mockPut.mockResolvedValue(ok({ id: '7' }));
+
+        const client = await createBudgetsClient();
+        await client.updateBudget('7', { recurrence: { end: '2027-06-30' } as any });
+
+        expect((mockPut.mock.calls[0][1] as any).recurrence).toEqual({
+            frequency: 'monthly', interval: 1, start: '2026-01-31', bymonthday: '28,29,30,31', bysetpos: '-1', end: '2027-06-30',
+        });
+    });
+
+    test('does not echo rollover_amount or read-only fields back to Toshl', async () => {
+        mockGet.mockResolvedValue(ok({
+            id: '7', name: 'Food', limit: 100, modified: 'm1', rollover: true,
+            rollover_amount: 12, rollover_override: false, rollover_amount_planned: 3,
+            amount: 40, planned: 5, limit_planned: 90, history_amount_median: 80,
+            from: '2026-12-01', to: '2026-12-31', status: 'active', recalculated: true,
+            deleted: false, problem: null, parent: '6',
+        }));
+        mockPut.mockResolvedValue(ok({ id: '7' }));
+
+        const client = await createBudgetsClient();
+        await client.updateBudget('7', { name: 'Groceries' });
+
+        expect(mockPut.mock.calls[0][1]).toEqual({
+            id: '7', name: 'Groceries', limit: 100, modified: 'm1', rollover: true,
+        });
+    });
+
+    test('keeps the currency rate when the code is unchanged, drops it when the code changes', async () => {
+        const fixed = { code: 'EUR', rate: 1.1, fixed: true };
+        mockGet.mockResolvedValue(ok({ id: '7', modified: 'm1', currency: fixed }));
+        mockPut.mockResolvedValue(ok({ id: '7' }));
+
+        const client = await createBudgetsClient();
+        await client.updateBudget('7', { currency: { code: 'EUR' } });
+        await client.updateBudget('7', { currency: { code: 'USD' } });
+
+        expect((mockPut.mock.calls[0][1] as any).currency).toEqual(fixed);
+        expect((mockPut.mock.calls[1][1] as any).currency).toEqual({ code: 'USD' });
+    });
+
     test('deleteBudget deletes by id', async () => {
         mockDelete.mockResolvedValue({ status: 204, headers: {} });
 

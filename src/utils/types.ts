@@ -74,10 +74,11 @@ export interface BudgetInput {
     percent?: number;
     delta?: number;
     rollover?: boolean;
+    /** On update only the given recurrence fields change; the rest are kept. */
     recurrence?: {
-        frequency: 'one-time' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+        frequency?: 'one-time' | 'daily' | 'weekly' | 'monthly' | 'yearly';
         interval?: number;
-        start: string;
+        start?: string;
         end?: string;
     };
     categories?: string[];

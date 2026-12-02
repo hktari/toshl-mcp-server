@@ -51,7 +51,7 @@ export function setupBudgetTools() {
             description: 'Create a budget in Toshl Finance. A budget can be limited to specific categories, tags or accounts, or exclude them. Toshl has no sub-budgets: to divide spending across categories, create one budget per group of categories.',
             inputSchema: {
                 type: 'object',
-                properties: budgetFieldProperties(),
+                properties: budgetFieldProperties(true),
                 required: ['name', 'limit', 'currency', 'type', 'recurrence'],
             },
         },
@@ -65,7 +65,7 @@ export function setupBudgetTools() {
                         type: 'string',
                         description: 'Budget ID',
                     },
-                    ...budgetFieldProperties(),
+                    ...budgetFieldProperties(false),
                     scope: {
                         type: 'string',
                         enum: [...UPDATE_SCOPES],
@@ -103,9 +103,11 @@ const idList = (description: string) => ({
 
 /**
  * Input schema properties shared by budget_create and budget_update
+ * @param forCreate On create a recurrence needs frequency and start; on update only
+ *   the recurrence fields given change, so none are required
  * @returns JSON schema properties
  */
-const budgetFieldProperties = () => ({
+const budgetFieldProperties = (forCreate: boolean) => ({
     name: { type: 'string', description: 'Budget name' },
     limit: { type: 'number', description: 'Budget limit, in the budget currency. For a percent budget Toshl calculates it from income.' },
     currency: { type: 'string', description: 'ISO currency code, e.g. EUR' },
@@ -119,14 +121,16 @@ const budgetFieldProperties = () => ({
     rollover: { type: 'boolean', description: 'Carry whatever is left of the limit over to the next period' },
     recurrence: {
         type: 'object',
-        description: 'How the budget repeats',
+        description: forCreate
+            ? 'How the budget repeats'
+            : 'How the budget repeats. Only the recurrence fields given change; the rest are kept.',
         properties: {
             frequency: { type: 'string', enum: ['one-time', 'daily', 'weekly', 'monthly', 'yearly'] },
             interval: { type: 'integer', minimum: 1, maximum: 127, description: 'Repeat every N periods' },
             start: { type: 'string', description: 'Start date, YYYY-MM-DD' },
             end: { type: 'string', description: 'End date, YYYY-MM-DD' },
         },
-        required: ['frequency', 'start'],
+        ...(forCreate ? { required: ['frequency', 'start'] } : {}),
     },
     categories: idList('Category IDs included in the budget'),
     exclude_categories: idList('Category IDs excluded from the budget'),
@@ -221,6 +225,11 @@ export async function handleBudgetCreateTool(args: BudgetToolFields) {
     for (const field of ['name', 'limit', 'currency', 'type', 'recurrence'] as const) {
         if (args[field] === undefined || args[field] === null || args[field] === '') {
             return errorResult(`Missing required parameter: ${field}`);
+        }
+    }
+    for (const field of ['frequency', 'start'] as const) {
+        if (!args.recurrence?.[field]) {
+            return errorResult(`Missing required parameter: recurrence.${field}`);
         }
     }
     const invalid = typeFieldError(args);

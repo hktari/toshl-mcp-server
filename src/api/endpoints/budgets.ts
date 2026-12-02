@@ -123,10 +123,7 @@ export class BudgetsClient {
         // Fetch first so the PUT carries the full object and the current modified
         // timestamp (Toshl uses it for optimistic concurrency)
         const existing = await this.getBudget(id);
-        const updated = {
-            ...existing,
-            ...changes,
-        };
+        const updated = mergeBudgetForUpdate(existing, changes);
 
         const response = await this.client.put<ToshlBudget>(
             `/budgets/${assertResourceId(id)}`,
@@ -146,6 +143,60 @@ export class BudgetsClient {
         await this.client.delete<void>(`/budgets/${assertResourceId(id)}`);
     }
 }
+
+/**
+ * Fields a GET returns that are not echoed back on a PUT. Most are read-only and
+ * calculated by Toshl. `rollover_amount` and `rollover_override` are writable, but
+ * the schema says a client that sets `rollover_amount` stops rollovers from earlier
+ * periods carrying over, so echoing the fetched value on, say, a rename could freeze
+ * the carry-over. They are sent only when the caller sets them.
+ */
+const NOT_ECHOED = [
+    'amount',
+    'planned',
+    'limit_planned',
+    'history_amount_median',
+    'from',
+    'to',
+    'status',
+    'recalculated',
+    'deleted',
+    'problem',
+    'parent',
+    'rollover_amount',
+    'rollover_override',
+    'rollover_amount_planned',
+] as const;
+
+/**
+ * Builds the PUT body for a budget update from the fetched budget and the changes.
+ *
+ * `recurrence` is merged field by field, so an edit to one part of it (an end date,
+ * say) keeps the rest, including anchors such as `bymonthday` that the tools do not
+ * expose. `currency` keeps its rate and fixed flag while the code stays the same; a
+ * new code replaces it, since the old rate belongs to the old currency.
+ *
+ * @param existing Budget as fetched from Toshl
+ * @param changes Fields to change
+ * @returns Body for PUT /budgets/{id}
+ */
+export const mergeBudgetForUpdate = (existing: ToshlBudget, changes: BudgetInput): Record<string, unknown> => {
+    const base: Record<string, unknown> = { ...existing };
+    for (const field of NOT_ECHOED) {
+        delete base[field];
+    }
+
+    const merged: Record<string, unknown> = { ...base, ...changes };
+
+    if (changes.recurrence && existing.recurrence) {
+        merged.recurrence = { ...existing.recurrence, ...changes.recurrence };
+    }
+    if (changes.currency && existing.currency?.code === changes.currency.code) {
+        merged.currency = { ...existing.currency, ...changes.currency };
+    }
+
+    return merged;
+};
 
 /**
  * Creates a budgets client using the default Toshl API client

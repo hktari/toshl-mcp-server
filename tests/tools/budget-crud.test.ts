@@ -69,6 +69,28 @@ describe('budget_create', () => {
     });
 });
 
+describe('budget_create recurrence', () => {
+    test('create refuses a recurrence without frequency or start', async () => {
+        const noStart = await handleBudgetCreateTool({ ...VALID, recurrence: { frequency: 'monthly' } });
+        const noFrequency = await handleBudgetCreateTool({ ...VALID, recurrence: { start: '2026-12-01' } });
+
+        expect(noStart.content[0].text).toBe('Missing required parameter: recurrence.start');
+        expect(noFrequency.content[0].text).toBe('Missing required parameter: recurrence.frequency');
+        expect(mockPost).not.toHaveBeenCalled();
+    });
+});
+
+describe('budget tool schemas', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { setupBudgetTools } = require('../../src/tools/budget-tools.js');
+    const byName = Object.fromEntries(setupBudgetTools().map((t: any) => [t.name, t]));
+
+    test('update lets a recurrence edit name only the fields it changes', () => {
+        expect(byName.budget_update.inputSchema.properties.recurrence.required).toBeUndefined();
+        expect(byName.budget_create.inputSchema.properties.recurrence.required).toEqual(['frequency', 'start']);
+    });
+});
+
 describe('budget_update', () => {
     test('update passes scope through', async () => {
         mockGet.mockResolvedValue(ok({ id: '7', name: 'Food', modified: 'm1' }));
