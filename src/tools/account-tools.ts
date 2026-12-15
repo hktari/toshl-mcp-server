@@ -1,10 +1,14 @@
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { AccountChanges, createAccountsClient } from '../api/endpoints/accounts.js';
+import { createEntriesClient } from '../api/endpoints/entries.js';
+import { ToshlEntry } from '../utils/types.js';
 import logger from '../utils/logger.js';
 
 const ACCOUNT_TYPES = ['custom', 'depository', 'credit_card', 'loan', 'mortgage', 'brokerage', 'investment', 'savings', 'other'];
 const CURRENCY_CODE = /^[A-Z0-9_]{2,10}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** Toshl's own category for the entries the app adds when a balance is edited */
+const RECONCILIATION_CATEGORY = 'reconciliation';
 const UPDATABLE_FIELDS = ['name', 'type', 'initial_balance', 'limit', 'currency', 'goal'] as const;
 
 const errorResult = (text: string) => ({
@@ -241,6 +245,30 @@ export function setupAccountTools() {
                 required: ['id'],
             },
         },
+        {
+            name: 'account_set_balance',
+            description: 'Set the current balance of an account in Toshl Finance to a target amount. '
+                + 'Toshl computes balance as initial_balance plus the sum of all entries, so this sets '
+                + 'initial_balance = target - (balance - initial_balance) through account_update. '
+                + 'Toshl does not apply that to past dates: it keeps initial_balance and adds an entry in the reconciliation category, '
+                + 'dated today, for the difference, the same as editing the balance in the Toshl app. Past balances are unchanged. '
+                + 'A repeat with the same target changes nothing. There is no way to date the correction in the past through the API. '
+                + 'Returns the old and new balance, the old and new initial_balance, and whether Toshl added a reconciliation entry to the account today.',
+            inputSchema: {
+                type: 'object',
+                properties: {
+                    id: {
+                        type: 'string',
+                        description: 'Account ID',
+                    },
+                    balance: {
+                        type: 'number',
+                        description: 'Target balance, in the account\'s currency',
+                    },
+                },
+                required: ['id', 'balance'],
+            },
+        },
     ];
 }
 
@@ -357,6 +385,149 @@ export async function handleAccountUpdateTool(args: any) {
     }
 }
 
+/** Rounds away floating-point noise from balance arithmetic (e.g. 0.1 + 0.2) */
+const roundAmount = (value: number): number => Math.round(value * 1e8) / 1e8;
+
+/** Today's date (YYYY-MM-DD) in the server's local time zone, which is the user's own */
+const localToday = (now: Date = new Date()): string => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+};
+
+/**
+ * Lists the entries an account has on one date, or null when they cannot be read
+ */
+const listEntriesOn = async (accountId: string, date: string): Promise<ToshlEntry[] | null> => {
+    try {
+        const entriesClient = await createEntriesClient();
+        return await entriesClient.listEntries({ accounts: accountId, from: date, to: date, per_page: 500 });
+    } catch (error) {
+        logger.warn('Could not list entries for the reconciliation check', { message: (error as Error).message });
+        return null;
+    }
+};
+
+/**
+ * Handles the account_set_balance tool
+ *
+ * Reads the account once and computes the new initial_balance from that read. The same read is
+ * passed to the update, so its modified timestamp goes with the PUT: if the account changed in
+ * between, Toshl refuses the update instead of applying a stale calculation.
+ *
+ * @param args Tool arguments
+ * @returns Tool response
+ */
+export async function handleAccountSetBalanceTool(args: any) {
+    logger.debug('Handling account_set_balance tool', { id: args?.id });
+
+    if (!isPlainObject(args) || typeof args.id !== 'string' || args.id.trim() === '') {
+        return errorResult('Missing required parameter: id');
+    }
+    if (args.balance === undefined || args.balance === null) {
+        return errorResult('Missing required parameter: balance');
+    }
+    if (!isFiniteNumber(args.balance)) {
+        return errorResult('Invalid parameter: balance must be a number');
+    }
+    const id = args.id;
+    const target = args.balance;
+
+    try {
+        const accountsClient = await createAccountsClient();
+        const before = await accountsClient.getAccount(id);
+
+        if (before.recalculated === false) {
+            return errorResult(
+                `Toshl is still recalculating the balance of account "${before.name}", so it cannot be used yet. Try again in a moment.`
+            );
+        }
+        if (!isFiniteNumber(before.balance) || !isFiniteNumber(before.initial_balance)) {
+            return errorResult(`Account "${before.name}" has no readable balance or initial_balance, so the new balance cannot be computed.`);
+        }
+
+        const oldBalance = before.balance;
+        const oldInitial = before.initial_balance;
+        if (roundAmount(oldBalance) === roundAmount(target)) {
+            return {
+                content: [
+                    {
+                        type: 'text',
+                        text: JSON.stringify({
+                            account: { id: before.id, name: before.name },
+                            changed: false,
+                            balance: oldBalance,
+                            initial_balance: oldInitial,
+                        }, null, 2),
+                    },
+                ],
+            };
+        }
+
+        const newInitial = roundAmount(target - (oldBalance - oldInitial));
+        const today = localToday();
+        const entriesBefore = await listEntriesOn(id, today);
+
+        await accountsClient.updateAccount(id, { initial_balance: newInitial }, before);
+
+        // The update has landed: from here on, a failed read is reported, not raised
+        let after: typeof before | null = null;
+        try {
+            after = await accountsClient.getAccount(id);
+        } catch (error) {
+            logger.warn('Could not read the account back after set_balance', { message: (error as Error).message });
+        }
+        const entriesAfter = await listEntriesOn(id, today);
+
+        let reconciliation: boolean | null = null;
+        let newEntries: ToshlEntry[] = [];
+        if (entriesBefore && entriesAfter) {
+            const seen = new Set(entriesBefore.map((entry) => entry.id));
+            newEntries = entriesAfter.filter((entry) => !seen.has(entry.id));
+            reconciliation = newEntries.some((entry) => entry.category === RECONCILIATION_CATEGORY);
+        }
+
+        const notes: string[] = [];
+        if (!after) {
+            notes.push('initial_balance was updated, but the account could not be read back. Check it with account_get.');
+        } else if (roundAmount(after.balance) !== roundAmount(target)) {
+            notes.push(after.recalculated === false
+                ? `Toshl reports a balance of ${after.balance} and had not finished recalculating it. Check it with account_get.`
+                : `Toshl reports a balance of ${after.balance}, not the target ${target}. Check the account with account_get.`);
+        }
+        if (reconciliation === null) {
+            notes.push('Could not list the account\'s entries for today, so whether Toshl added a reconciliation entry is unknown.');
+        }
+
+        return {
+            content: [
+                {
+                    type: 'text',
+                    text: JSON.stringify({
+                        account: { id: before.id, name: before.name },
+                        changed: true,
+                        old_balance: oldBalance,
+                        new_balance: after ? after.balance : null,
+                        old_initial_balance: oldInitial,
+                        new_initial_balance: after ? after.initial_balance : newInitial,
+                        reconciliation_entry_created: reconciliation,
+                        new_entries_today: newEntries.map((entry) => ({
+                            id: entry.id,
+                            amount: entry.amount,
+                            category: entry.category,
+                            date: entry.date,
+                        })),
+                        ...(notes.length > 0 ? { notes } : {}),
+                    }, null, 2),
+                },
+            ],
+        };
+    } catch (error) {
+        logger.error('Error handling account_set_balance tool', { id, message: (error as Error).message });
+
+        return errorResult(`Error setting account balance: ${(error as Error).message}`);
+    }
+}
+
 /**
  * Handles account tools
  * @param toolName Tool name
@@ -371,6 +542,8 @@ export async function handleAccountTool(toolName: string, args: any) {
             return handleAccountGetTool(args as { id: string });
         case 'account_update':
             return handleAccountUpdateTool(args);
+        case 'account_set_balance':
+            return handleAccountSetBalanceTool(args);
         default:
             throw new McpError(
                 ErrorCode.MethodNotFound,

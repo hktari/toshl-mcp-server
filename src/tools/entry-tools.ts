@@ -272,7 +272,8 @@ export function setupEntryTools() {
             name: 'entry_create',
             description: 'Create a new entry in Toshl Finance. To create a transfer between accounts, include a transaction object with the destination account ID and currency. '
                 + 'category is required for expenses and incomes, and optional for transfers: Toshl ignores the category of a transfer. A repeat object creates a repeating entry; '
-                + 'with neither end nor count in it, the series has no end date.',
+                + 'with neither end nor count in it, the series has no end date. '
+                + 'The reconciliation category cannot be used: the Toshl API rejects it. To correct an account balance, use account_set_balance.',
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -714,6 +715,11 @@ export async function handleEntryTimelineTool(args: any) {
     }
 }
 
+/** Toshl's own category for the entries the app adds when a balance is edited */
+const RECONCILIATION_CATEGORY = 'reconciliation';
+export const RECONCILIATION_REFUSAL = 'Invalid parameter: category "reconciliation" is not accepted by the Toshl API '
+    + '(it answers "Data error"). To correct an account balance, use account_set_balance.';
+
 const isBlank = (value: unknown): boolean =>
     value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
 
@@ -794,6 +800,18 @@ export const validateEntryCreate = (args: any): string | null => {
  */
 export async function handleEntryCreateTool(args: any) {
     logger.debug('Handling entry_create tool', { args });
+
+    if (typeof args?.category === 'string' && args.category.trim().toLowerCase() === RECONCILIATION_CATEGORY) {
+        return {
+            content: [
+                {
+                    type: 'text',
+                    text: RECONCILIATION_REFUSAL,
+                },
+            ],
+            isError: true,
+        };
+    }
 
     const problem = validateEntryCreate(args);
     if (problem) {

@@ -86,15 +86,18 @@ export class AccountsClient {
      * Updates an account: fetches it, applies only the given changes, and PUTs it back
      * @param id Account ID
      * @param changes Fields to change
+     * @param current The account as already fetched by the caller. Pass it when the changes were
+     *   computed from it, so the PUT carries that read's modified timestamp and Toshl refuses the
+     *   update if the account changed in between.
      * @returns The updated account
      */
-    async updateAccount(id: string, changes: AccountChanges): Promise<ToshlAccount> {
+    async updateAccount(id: string, changes: AccountChanges, current?: ToshlAccount): Promise<ToshlAccount> {
         const safeId = assertResourceId(id);
         logger.debug('Updating account', { id: safeId, fields: Object.keys(changes) });
 
         // Fetch first so the PUT carries the current modified timestamp (Toshl's
         // optimistic concurrency check) and every field the caller did not touch
-        const existing = await this.getAccount(safeId);
+        const existing = current ?? await this.getAccount(safeId);
         const body = buildAccountUpdate(existing, changes);
 
         const response = await this.client.put<ToshlAccount>(`/accounts/${safeId}`, body);
