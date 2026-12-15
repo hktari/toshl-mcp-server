@@ -270,7 +270,8 @@ export function setupEntryTools() {
         },
         {
             name: 'entry_create',
-            description: 'Create a new entry in Toshl Finance. To create a transfer between accounts, include a transaction object with the destination account ID and currency. A repeat object creates a repeating entry; '
+            description: 'Create a new entry in Toshl Finance. To create a transfer between accounts, include a transaction object with the destination account ID and currency. '
+                + 'category is required for expenses and incomes, and optional for transfers: Toshl ignores the category of a transfer. A repeat object creates a repeating entry; '
                 + 'with neither end nor count in it, the series has no end date.',
             inputSchema: {
                 type: 'object',
@@ -312,7 +313,7 @@ export function setupEntryTools() {
                     },
                     category: {
                         type: 'string',
-                        description: 'Category ID (use Transfer category ID for transfers)',
+                        description: 'Category ID. Required unless transaction is set; Toshl ignores it on transfers.',
                     },
                     tags: {
                         type: 'array',
@@ -345,7 +346,7 @@ export function setupEntryTools() {
                     },
                     repeat: REPEAT_INPUT_SCHEMA,
                 },
-                required: ['amount', 'currency', 'date', 'account', 'category'],
+                required: ['amount', 'currency', 'date', 'account'],
             },
         },
         {
@@ -713,6 +714,79 @@ export async function handleEntryTimelineTool(args: any) {
     }
 }
 
+const isBlank = (value: unknown): boolean =>
+    value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+
+/**
+ * Checks entry_create arguments before any request is made
+ *
+ * Names only the fields that are actually missing or invalid, so the caller fixes the right one.
+ * category is required for expenses and incomes, but not for transfers (a transaction object is
+ * present): Toshl drops the category of a transfer.
+ *
+ * @param args Tool arguments
+ * @returns An error message, or null when the arguments are usable
+ */
+export const validateEntryCreate = (args: any): string | null => {
+    if (args === null || typeof args !== 'object') {
+        return 'Missing required parameters: amount, currency, date, account';
+    }
+
+    const isTransfer = args.transaction !== undefined && args.transaction !== null;
+    const missing: string[] = [];
+    const invalid: string[] = [];
+
+    if (isBlank(args.amount)) {
+        missing.push('amount');
+    } else if (typeof args.amount !== 'number' || !Number.isFinite(args.amount)) {
+        invalid.push('amount must be a number');
+    }
+
+    if (isBlank(args.currency)) {
+        missing.push('currency');
+    } else if (typeof args.currency !== 'object') {
+        invalid.push('currency must be an object with a code');
+    } else if (isBlank(args.currency.code)) {
+        missing.push('currency.code');
+    }
+
+    if (isBlank(args.date)) {
+        missing.push('date');
+    }
+    if (isBlank(args.account)) {
+        missing.push('account');
+    }
+    if (!isTransfer && isBlank(args.category)) {
+        missing.push('category');
+    }
+
+    if (isTransfer) {
+        if (typeof args.transaction !== 'object') {
+            invalid.push('transaction must be an object with account and currency');
+        } else {
+            if (isBlank(args.transaction.account)) {
+                missing.push('transaction.account');
+            }
+            if (isBlank(args.transaction.currency)) {
+                missing.push('transaction.currency');
+            } else if (typeof args.transaction.currency !== 'object') {
+                invalid.push('transaction.currency must be an object with a code');
+            } else if (isBlank(args.transaction.currency.code)) {
+                missing.push('transaction.currency.code');
+            }
+        }
+    }
+
+    const parts: string[] = [];
+    if (missing.length > 0) {
+        parts.push(`Missing required parameter${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`);
+    }
+    if (invalid.length > 0) {
+        parts.push(`Invalid parameter${invalid.length > 1 ? 's' : ''}: ${invalid.join('; ')}`);
+    }
+    return parts.length > 0 ? parts.join('. ') : null;
+};
+
 /**
  * Handles the entry_create tool
  * @param args Tool arguments
@@ -721,26 +795,13 @@ export async function handleEntryTimelineTool(args: any) {
 export async function handleEntryCreateTool(args: any) {
     logger.debug('Handling entry_create tool', { args });
 
-    // Check required parameters
-    if (!args.amount || !args.currency || !args.date || !args.account || !args.category) {
+    const problem = validateEntryCreate(args);
+    if (problem) {
         return {
             content: [
                 {
                     type: 'text',
-                    text: 'Missing required parameters: amount, currency, date, account, and category are required',
-                },
-            ],
-            isError: true,
-        };
-    }
-
-    // Check currency code
-    if (!args.currency.code) {
-        return {
-            content: [
-                {
-                    type: 'text',
-                    text: 'Missing required parameter: currency.code',
+                    text: problem,
                 },
             ],
             isError: true,
@@ -748,6 +809,10 @@ export async function handleEntryCreateTool(args: any) {
     }
 
     const entryData = { ...args };
+    // A transfer's category is optional and Toshl ignores it; an empty one is dropped, not sent
+    if (isBlank(entryData.category)) {
+        delete entryData.category;
+    }
     if (args.repeat !== undefined) {
         const repeat = normalizeRepeat(args.repeat, { defaultStart: args.date });
         if (!repeat.ok) {
