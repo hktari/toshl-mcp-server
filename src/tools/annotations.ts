@@ -36,6 +36,11 @@ const change = (title: string, destructive: boolean): ToolAnnotations => ({
 export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     account_list: read('List accounts'),
     account_get: read('Get an account'),
+    // Not idempotent: Toshl turns each initial_balance change into a new reconciliation entry
+    // dated today, so a repeated call moves the balance again. Nothing is removed or rewritten.
+    account_update: { ...change('Update an account', false), idempotentHint: false },
+    // Adds one reconciliation entry dated today; a repeat with the same target changes nothing.
+    account_set_balance: change('Set an account balance', false),
     budget_list: read('List budgets'),
     budget_get: read('Get a budget'),
     budget_history: read('Budget history'),
