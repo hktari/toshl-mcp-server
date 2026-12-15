@@ -36,6 +36,8 @@ const change = (title: string, destructive: boolean): ToolAnnotations => ({
 export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     account_list: read('List accounts'),
     account_get: read('Get an account'),
+    // Changing initial_balance moves the balance on every date, past ones included.
+    account_update: change('Update an account', true),
     budget_list: read('List budgets'),
     budget_get: read('Get a budget'),
     budget_history: read('Budget history'),
