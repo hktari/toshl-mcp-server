@@ -196,7 +196,7 @@ export function setupAccountTools() {
                     },
                     limit: {
                         type: ['number', 'null'],
-                        description: 'Account limit, e.g. a credit card limit. null removes it.',
+                        description: 'Account limit, e.g. a credit or overdraft limit. The Toshl app stores it as a negative number (a 5000 limit is -5000). null removes it.',
                     },
                     currency: {
                         type: 'object',
