@@ -180,9 +180,10 @@ describe('account_update: refused before any request', () => {
 describe('account_update: declaration', () => {
     const tool = setupAccountTools().find((t: { name: string }) => t.name === 'account_update');
 
-    test('description states how balance is computed and the initial_balance caveat', () => {
+    test('description states how balance is computed and what Toshl does with initial_balance', () => {
         expect(tool.description).toContain('initial_balance plus the sum of all entries');
-        expect(tool.description).toContain('past dates included');
+        expect(tool.description).toContain('reconciliation category, dated today');
+        expect(tool.description).toContain('repeating the call moves the balance again');
     });
 
     test('schema does not offer balance', () => {
@@ -190,7 +191,7 @@ describe('account_update: declaration', () => {
         expect(tool.inputSchema.required).toEqual(['id']);
     });
 
-    test('is annotated as a destructive write', () => {
-        expect(TOOL_ANNOTATIONS.account_update).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    test('is annotated as a non-idempotent, non-destructive write', () => {
+        expect(TOOL_ANNOTATIONS.account_update).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
     });
 });

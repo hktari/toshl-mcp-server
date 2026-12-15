@@ -173,7 +173,10 @@ export function setupAccountTools() {
             description: 'Update an account in Toshl Finance: name, type, initial_balance, limit, currency or savings goal. '
                 + 'Fetches the account, changes only the fields passed, and sends the rest back unchanged. '
                 + 'The balance itself is not writable: Toshl computes it as initial_balance plus the sum of all entries in the account. '
-                + 'Changing initial_balance therefore shifts the balance on every date, past dates included, not only from today.',
+                + 'Toshl does not apply a changed initial_balance to past dates: it keeps initial_balance as it was and adds an entry '
+                + 'in the reconciliation category, dated today, for the difference, so the balance changes from today on. '
+                + 'Each call that changes initial_balance adds such an entry, so repeating the call moves the balance again. '
+                + 'To bring an account to a known balance, account_set_balance is safer: it computes the difference and does nothing when the balance already matches.',
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -192,7 +195,7 @@ export function setupAccountTools() {
                     },
                     initial_balance: {
                         type: 'number',
-                        description: 'Starting balance of the account. balance = initial_balance + sum of entries, on every date.',
+                        description: 'Starting balance of the account. Toshl turns a change into a reconciliation entry dated today for the difference from the current initial_balance.',
                     },
                     limit: {
                         type: ['number', 'null'],
